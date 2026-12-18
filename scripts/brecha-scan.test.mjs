@@ -73,6 +73,45 @@ w('src/Safe.tsx', [
 ].join('\n'));
 w('src/lib/datajud.server.ts', 'const PUBLIC_DATAJUD_API_KEY = process.env.DATAJUD_API_KEY ?? "";\nconst k = process.env.SUPABASE_SERVICE_ROLE_KEY;\n');
 
+// v2: lógica de negócio, IA, CI, contêiner, mobile, pacotes
+w('server/users.js', [
+  'app.post("/u", async (req, res) => { await User.findByIdAndUpdate(req.user.id, req.body); });',
+  'app.get("/f", (req, res) => res.sendFile(path.join(dir, req.query.name)));',
+  'app.get("/p", async (req, res) => res.json(await fetch(req.query.url)));',
+  'app.post("/l", async (req, res) => res.json(await db.users.findOne(req.body)));',
+].join('\n'));
+w('server/api/reset.js', 'if (!u) return res.status(404).json({ error: "E-mail não cadastrado" });');
+w('server/api/chat.ts', 'export async function POST(req) { const user = await requireUser(req); return Response.json(await client.messages.create({ model, max_tokens: 500, messages })); }');
+w('src/Chat.tsx', [
+  'const ai = new OpenAI({ apiKey: k, dangerouslyAllowBrowser: true });',
+  'const r = await fetch("https://api.openai.com/v1/chat/completions", opts);',
+  'import rehypeRaw from "rehype-raw";',
+].join('\n'));
+w('mobile/auth.ts', 'await AsyncStorage.setItem("session_token", token);');
+w('android/app/src/main/AndroidManifest.xml', '<application android:debuggable="true" android:usesCleartextTraffic="true">');
+w('.github/workflows/pr.yml', [
+  'on: pull_request_target',
+  'jobs:',
+  '  t:',
+  '    steps:',
+  '      - uses: actions/checkout@v4',
+  '        with: { ref: "${{ github.event.pull_request.head.sha }}" }',
+  '      - uses: someone/deploy-action@v2',
+  '      - run: echo "${{ github.event.pull_request.title }}"',
+].join('\n'));
+w('Dockerfile', 'FROM node:latest\nENV API_KEY=abc123\nCOPY . .\nCMD ["node", "server.js"]\n');
+w('docker-compose.yml', 'services:\n  db:\n    image: postgres:16\n    ports:\n      - "5432:5432"\n');
+w('supabase/migrations/004.sql', [
+  'create table public.profiles (id uuid primary key, nome text, role text default \'user\', credits int);',
+  'alter table public.profiles enable row level security;',
+  'create policy "dono edita" on public.profiles for update using (auth.uid() = id);',
+  'create table public.notas (id uuid, plan text);',
+  'alter table public.notas enable row level security;',
+  'create policy n on public.notas for update using (auth.uid() = id);',
+  'revoke update on public.notas from authenticated;',
+].join('\n'));
+w('package.json', JSON.stringify({ name: 'x', scripts: { postinstall: 'node baixa.js https://exemplo.invalid/pacote' }, dependencies: { react: '18', util: 'github:alguem/util', solto: 'latest' } }));
+
 git('init', '-q');
 w('old.js', `const KEY = "${ant}";`);
 git('add', '-A'); git('commit', '-qm', 'c1');
@@ -86,7 +125,12 @@ const rules = new Set(out.findings.map(f => f.rule));
 const expect = ['aws-key', 'supabase-service-role-jwt', 'public-env-secret', 'service-role-client', 'xss-dangerously', 'weak-random',
   'cors-wildcard', 'cors-credentials', 'price-from-client', 'sql-concat', 'weak-hash', 'jwt-none', 'debug-on', 'shell-true', 'verify-jwt-false',
   'temp-function', 'table-no-rls', 'policy-using-true', 'definer-no-search-path', 'exposed-file', 'gitignore-env',
-  'history-anthropic-key', 'sourcemap-prod', 'no-security-headers', 'no-rate-limit', 'public-route-no-guard'];
+  'history-anthropic-key', 'sourcemap-prod', 'no-security-headers', 'no-rate-limit', 'public-route-no-guard',
+  // v2
+  'mass-assignment', 'path-traversal', 'ssrf', 'nosql-injection', 'user-enumeration', 'llm-browser', 'llm-client-call', 'llm-output-html',
+  'ai-no-limit', 'mobile-token-storage', 'android-debuggable', 'android-cleartext', 'gha-pwn-request', 'gha-script-injection',
+  'gha-no-permissions', 'gha-unpinned-action', 'docker-root', 'docker-secret', 'docker-unpinned-base', 'docker-copies-env',
+  'compose-db-exposed', 'privileged-column-update', 'dep-remote', 'dep-unpinned', 'no-lockfile', 'install-script-download'];
 const missing = expect.filter(e => !rules.has(e));
 assert.deepEqual(missing, [], `regras não disparadas: ${missing.join(', ')}`);
 
@@ -105,6 +149,9 @@ assert.ok(of('table-no-rls').some(f => /sem_rls_depois/.test(f.msg)), 'tabela cr
 assert.equal(of('public-route-no-guard', 'src/routes/api/lead.ts').length, 1, 'rota sem guarda');
 assert.equal(of('public-route-no-guard', 'src/routes/api/me.ts').length, 0, 'rota com requireUser não é achado');
 assert.deepEqual(out.findings.filter(f => f.file === 'src/Safe.tsx' || f.file === 'src/lib/datajud.server.ts').map(f => f.rule), [], 'menção, comentário, autocomplete e arquivo .server não são falha');
+assert.deepEqual(of('privileged-column-update').map(f => f.msg.split(' ')[4]), ['profiles'], 'profiles sem proteção de coluna; notas tem revoke');
+assert.match(of('privileged-column-update')[0].msg, /role, credits/, 'aponta as colunas de privilégio');
+assert.equal(of('docker-secret').every(f => !f.msg.includes('abc123')), true, 'segredo do Dockerfile não aparece');
 assert.equal(r.status, 2, 'exit 2 com crítico');
 
 fs.rmSync(dir, { recursive: true, force: true });

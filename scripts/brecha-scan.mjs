@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { scanSecrets, mask } from './padroes.mjs';
 
 const args = process.argv.slice(2);
 const ROOT = path.resolve(args.find(a => !a.startsWith('--')) || '.');
@@ -19,60 +20,11 @@ const SKIP_EXT = /\.(png|jpe?g|gif|webp|avif|ico|bmp|svgz|pdf|zip|gz|tgz|rar|7z|
 const SKIP_FILES = new Set(['package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'poetry.lock', 'Cargo.lock', 'composer.lock']);
 const ENV_REAL = /(^|\/)\.env(\.[^/]+)?$/;
 const ENV_SAFE = /\.(example|sample|template|dist)$/i;
-const PLACEHOLDER = /x{5,}|your[_-]|example|placeholder|changeme|dummy|<[^>]*>|\*{3}|REMOVIDO|COLE_O|\.\.\.|\$\{|process\.env|import\.meta\.env|os\.environ|Deno\.env/i;
 
-const mask = s => (s.length <= 8 ? '****' : `${s.slice(0, 4)}…${s.slice(-2)}`);
 const findings = [];
 const add = (sev, layer, rule, file, line, msg, fix, sample) =>
   findings.push({ sev, layer, rule, file, line, msg, fix, ...(sample ? { sample: mask(sample) } : {}) });
 
-// ---------- assinaturas de segredo (camada H) ----------
-const SECRETS = [
-  ['aws-key', 'CRÍTICO', /AKIA[0-9A-Z]{16}/g, 'Chave AWS'],
-  ['github-token', 'CRÍTICO', /gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}/g, 'Token do GitHub'],
-  ['slack-token', 'CRÍTICO', /xox[baprs]-[0-9A-Za-z-]{10,}/g, 'Token do Slack'],
-  ['stripe-live', 'CRÍTICO', /(?:sk|rk)_live_[0-9a-zA-Z]{20,}/g, 'Chave secreta da Stripe (produção)'],
-  ['anthropic-key', 'CRÍTICO', /sk-ant-[A-Za-z0-9_-]{20,}/g, 'Chave da Anthropic'],
-  ['openai-key', 'CRÍTICO', /sk-(?!ant-)(?:proj-|svcacct-)?[A-Za-z0-9_-]{32,}/g, 'Chave da OpenAI'],
-  ['groq-key', 'CRÍTICO', /gsk_[A-Za-z0-9]{40,}/g, 'Chave da Groq'],
-  ['hf-token', 'CRÍTICO', /hf_[A-Za-z0-9]{30,}/g, 'Token do Hugging Face'],
-  ['meta-token', 'CRÍTICO', /EAA[A-Za-z0-9]{60,}/g, 'Token da Meta (Facebook/Instagram)'],
-  ['supabase-secret', 'CRÍTICO', /sb_secret_[A-Za-z0-9_-]{10,}/g, 'Chave secreta do Supabase'],
-  ['private-key', 'CRÍTICO', /-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP |ENCRYPTED )?PRIVATE KEY-----/g, 'Chave privada'],
-  ['resend-key', 'CRÍTICO', /re_[A-Za-z0-9]{8}_[A-Za-z0-9]{20,}/g, 'Chave da Resend'],
-  ['sendgrid-key', 'CRÍTICO', /SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}/g, 'Chave da SendGrid'],
-  ['twilio-key', 'ALTO', /\bSK[0-9a-fA-F]{32}\b/g, 'Chave de API da Twilio'],
-  ['db-url-password', 'CRÍTICO', /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis):\/\/[^:\s/'"]+:([^@\s'"]{6,})@/g, 'URL de banco com senha'],
-  ['google-key', 'ALTO', /AIza[0-9A-Za-z_-]{35}/g, 'Chave do Google (aceitável no front só se restrita por domínio e API)'],
-];
-const JWT = /eyJ[A-Za-z0-9_-]{10,}\.(eyJ[A-Za-z0-9_-]{10,})\.[A-Za-z0-9_-]{10,}/g;
-const GENERIC = /(?<!\?\s*["'`])\b(?:password|passwd|senha|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret)\b["']?\s*[:=]\s*["'`]([^"'`\s]{8,})["'`]/gi;
-
-function scanSecrets(text, report, { generic = true } = {}) {
-  for (const [rule, sev, re, label] of SECRETS) {
-    re.lastIndex = 0;
-    for (let m; (m = re.exec(text));) {
-      const prev = text[m.index - 1] || ' ';
-      if (/[A-Za-z0-9+/]/.test(prev) && rule !== 'private-key') continue; // dentro de base64 (imagem/fonte embutida)
-      const val = m[1] || m[0];
-      if (PLACEHOLDER.test(val)) continue;
-      report(sev, rule, m.index, label, val);
-    }
-  }
-  JWT.lastIndex = 0;
-  for (let m; (m = JWT.exec(text));) {
-    try {
-      const p = JSON.parse(Buffer.from(m[1], 'base64url').toString());
-      if (p.role === 'service_role') report('CRÍTICO', 'supabase-service-role-jwt', m.index, 'JWT service_role do Supabase (acesso total ao banco)', m[0]);
-    } catch { /* não é JWT */ }
-  }
-  if (!generic) return;
-  GENERIC.lastIndex = 0;
-  for (let m; (m = GENERIC.exec(text));) {
-    if (PLACEHOLDER.test(m[1]) || /^(true|false|null|undefined|string|password|senha|(new|current)-password|one-time-code)$/i.test(m[1])) continue;
-    report('MÉDIO', 'hardcoded-credential', m.index, 'Credencial escrita no código', m[1]);
-  }
-}
 
 // ---------- regras de código (por linha) ----------
 // [id, camada, severidade, regex, mensagem, correção, filtro de caminho?, "a menos que o arquivo contenha"?]
@@ -91,6 +43,16 @@ const RULES = [
   R('unsafe-deserialize', 'E', 'ALTO', /pickle\.loads?\(|yaml\.load\((?![^)]*Loader)/, 'Desserialização insegura', 'json ou yaml.safe_load', PY),
   R('price-from-client', 'E', 'ALTO', /\b(?:price|amount|unit_amount|valor|preco|preço|total)\b\s*[:=]\s*(?:req\.body|request\.json|body\.|await\s+req\.json\(\))/i, 'Preço/valor vindo do cliente', 'Buscar o preço no catálogo do servidor pelo id do produto', CODE),
   R('open-redirect', 'E', 'MÉDIO', /redirect\s*\(\s*(?:req\.query|request\.args|searchParams\.get)/i, 'Redirecionamento para URL informada pelo usuário', 'Aceitar só destinos de uma lista', CODE),
+  R('mass-assignment', 'E', 'MÉDIO', /\.(?:update|insert|upsert|create|save|updateOne|findByIdAndUpdate)\(\s*(?:[^,()]*,\s*)?(?:req\.body|await\s+req(?:uest)?\.json\(\)|request\.json\b|data\s*:\s*req\.body)\s*[,)}]|\(\*\*(?:request\.(?:json|form|get_json\(\))|data)\b/, 'Objeto do cliente gravado inteiro no banco (atribuição em massa: o usuário manda role, plan, user_id)', 'Gravar só os campos permitidos (schema zod/pydantic ou campos escolhidos um a um)', CODE, /\.(?:safe)?[pP]arse\(|z\.object|\bpick\(|BaseModel/),
+  R('ssrf', 'E', 'MÉDIO', /\b(?:fetch|axios(?:\.get|\.post)?|got|urlopen|requests\.(?:get|post)|httpx\.(?:get|post))\(\s*(?:req\.(?:body|query|params)|request\.(?:args|json|form)|searchParams\.get\(|body\.\w*(?:url|uri|link|site))/i, 'Servidor busca URL informada pelo usuário (SSRF)', 'Lista de domínios permitidos; bloquear localhost, IP interno e 169.254.169.254', CODE),
+  R('path-traversal', 'E', 'ALTO', /(?:sendFile|readFile(?:Sync)?|createReadStream|send_file|send_from_directory)\([^)\n]*(?:req\.(?:params|query|body)|request\.args)/, 'Caminho de arquivo montado com entrada do usuário (path traversal: ../../.env)', 'path.basename + pasta fixa, ou lista de arquivos permitidos', CODE),
+  R('nosql-injection', 'E', 'ALTO', /\.(?:find|findOne|deleteMany|deleteOne|updateMany|countDocuments)\(\s*(?:req\.(?:body|query)|request\.json)\s*[,)]/, 'Filtro do banco vindo inteiro do cliente (injeção NoSQL: {"$ne": null})', 'Montar o filtro campo a campo, com tipo validado', CODE),
+  R('user-enumeration', 'A', 'BAIXO', /(?:usu[aá]rio|e-?mail|conta|user|account)\s+(?:n[aã]o\s+(?:foi\s+)?(?:encontrad|cadastrad|existe)|not\s+found|does\s*n[o']t\s+exist)/i, 'Resposta diferente para conta inexistente revela quem tem cadastro', 'Mesma resposta para e-mail que existe e que não existe (login, reset, cadastro)', /(?:routes|app|pages)\/api\/(?!admin\/)|supabase\/functions\/|(^|\/)(?:api|server)\/(?!admin\/)/),
+  // apps com IA (references/apps-com-ia.md)
+  R('llm-browser', 'R', 'ALTO', /dangerouslyAllowBrowser\s*:\s*true|anthropic-dangerous-direct-browser-access/, 'SDK de IA liberado para rodar no navegador (a chave vai junto para o usuário)', 'Chamar a IA pelo servidor (edge function/API) com limite por usuário', CODE),
+  R('llm-output-html', 'E', 'MÉDIO', /rehype-?[Rr]aw|allowDangerousHtml\s*:\s*true|markdown-?it\(\s*\{[^}]*html\s*:\s*true/, 'Markdown renderizado com HTML cru: resposta da IA ou texto do usuário vira XSS', 'Desligar HTML cru ou sanitizar (rehype-sanitize / DOMPurify)', CODE, /rehype-?[Ss]anitize|DOMPurify/),
+  // mobile
+  R('mobile-token-storage', 'H', 'MÉDIO', /AsyncStorage\.setItem\([^)\n]*(?:token|session|senha|password|secret)/i, 'Token salvo no AsyncStorage (texto puro no aparelho)', 'expo-secure-store / Keychain / Keystore', CODE),
   // C — cripto ágil
   R('weak-hash', 'C', 'MÉDIO', /createHash\(\s*['"](?:md5|sha1)['"]|hashlib\.(?:md5|sha1)\(/i, 'MD5/SHA-1 (inaceitável para senha ou assinatura)', 'Senha: Argon2id/bcrypt; integridade: SHA-256', CODE),
   R('weak-random', 'C', 'ALTO', /Math\.random\(\).*(?:token|otp|senha|password|secret|nonce|salt|invite|reset|verif|c[oó]digo|code)|(?:token|otp|senha|password|secret|nonce|salt|invite|reset|verif|c[oó]digo|code)\w*\s*[:=].*Math\.random\(\)/i, 'Math.random() gerando valor de segurança', 'crypto.randomUUID() / crypto.getRandomValues() / randomBytes()', CODE),
@@ -146,6 +108,24 @@ const ROUTE_GUARD = /\bauth\.|authenticate\w*\s*\(|\brequire[A-Z]\w*\s*\(|getUse
 const TEST_FILE = /(^|\/)(?:tests?|__tests__|spec|e2e|fixtures?)\/|\.(?:test|spec)\.[cm]?[jt]sx?$|_test\.py$|(^|\/)test_[^/]+\.py$/;
 const SAFE_HTML = /DOMPurify|sanitiz\w*\(|\bsafe\w*\(|\besc(?:ape)?(?:Html|HTML)?\s*\(|isSafe\w*\(|textContent/;
 const ROUTE_LIMIT =/rate.?limit|ratelimit|limiter|createRateLimiter|throttl|MAX_HITS|slowapi/i;
+const ONCE = new Set(['pqc-inventory', 'cors-wildcard', 'user-enumeration', 'llm-output-html']);
+const LLM_HOST = /api\.openai\.com|api\.anthropic\.com|generativelanguage\.googleapis\.com|api\.groq\.com|openrouter\.ai\/api|api\.mistral\.ai|api\.deepseek\.com|api\.x\.ai|ai\.gateway\.lovable\.dev/;
+const LLM_CALL_SDK = /chat\.completions\.create|messages\.create|responses\.create|\bgenerate(?:Text|Object|Content)\s*\(|\bstream(?:Text|Object)\s*\(/;
+const LLM_FETCH = new RegExp(String.raw`(?:fetch|axios(?:\.\w+)?|\.post)\(\s*[\x60'"]https?:\/\/(?:${LLM_HOST.source})`);
+// chamada de IA = SDK, fetch direto ou URL de endpoint (/chat/completions); URL-base guardada como configuração não conta
+const LLM_CALL = new RegExp(`${LLM_CALL_SDK.source}|${LLM_FETCH.source}|(?:${LLM_HOST.source})[^"'\x60\\s]*\\/(?:chat\\/completions|messages|responses|completions|embeddings|audio\\/transcriptions)\\b|:(?:stream)?[gG]enerateContent`);
+const AI_LIMIT = /limiter|createRateLimiter|checkRateLimit|rateLimit\s*\(|ratelimit\s*\(|Ratelimit\b|throttl|slowapi|reserve_\w*usage|per_?minute|perMinute|per_?month|perMonth|usage_?limit|quota_?(?:check|exceeded|limit)|max_?requests|cota_?(?:di[aá]ria|mensal)/i;
+const ENTRY = /(?:routes|app|pages)\/api\/.+\.[cm]?[jt]sx?$|(^|\/)app\/(?:.+\/)?route\.[jt]s$|supabase\/functions\/(?!_shared\/)[\w-]+\/|(^|\/)(?:api|server|backend)\/.+\.(?:py|[cm]?[jt]s)$|(?:^|\/)(?:main|app|server)\.(?:py|[cm]?[jt]s)$/;
+// módulos locais importados (um nível): @/x → src/x, ./x relativo
+function imports(rel, text) {
+  const out = [];
+  for (const m of text.matchAll(/(?:from|import)\s*\(?\s*["']((?:@\/|~\/|\.{1,2}\/)[^"']+)["']/g)) {
+    const base = m[1].startsWith('.') ? path.posix.join(path.posix.dirname(rel), m[1]) : `src/${m[1].slice(2)}`;
+    const hit = ['', '.ts', '.tsx', '.js', '.mjs', '/index.ts', '/index.js'].map(e => base + e).find(f => /\.[cm]?[jt]sx?$/.test(f) && fs.existsSync(path.join(ROOT, f)));
+    if (hit) out.push(hit);
+  }
+  return out;
+}
 
 const ignored = [];
 // cabeçalho de segurança só conta onde é definido para as respostas do app web
@@ -211,20 +191,73 @@ for (const rel of files) {
           if (fileEscapes) { add('BAIXO', rule.layer, rule.id, rel, i + 1, `${rule.msg}; o arquivo tem função de escape/validação: conferir se ela cobre este valor`, rule.fix); continue; }
         }
         add(rule.sev, rule.layer, rule.id, rel, i + 1, rule.msg, rule.fix);
-        if (rule.id === 'pqc-inventory' || rule.id === 'cors-wildcard') break; // 1 por arquivo basta
+        if (ONCE.has(rule.id)) break; // 1 por arquivo basta
       }
     }
   }
   if (/Allow-Origin['"]?\s*[:,]\s*['"]\*|origin\s*:\s*['"]\*/.test(text) && /Allow-Credentials['"]?\s*[:,]\s*['"]?true|credentials\s*:\s*true/i.test(text)) add('ALTO', 'R', 'cors-credentials', rel, 1, 'CORS * junto com credenciais', 'Lista de domínios; nunca * com cookies');
   if (/multer\s*\(/.test(text) && !/limits\s*:/.test(text)) add('MÉDIO', 'E', 'upload-no-limits', rel, lineOf(text, text.search(/multer\s*\(/)), 'Upload (multer) sem limite de tamanho', 'multer({ limits: { fileSize }, fileFilter })');
   if (/(firestore|storage|database)\.rules$/.test(rel) && /if\s+true\b/.test(text)) add('CRÍTICO', 'R', 'firebase-open-rules', rel, lineOf(text, text.search(/if\s+true\b/)), 'Regra do Firebase aberta a qualquer um', 'Regra por usuário: request.auth.uid == resource.data.owner');
+
+  // apps com IA: chamada direta do navegador e rota de IA sem teto de uso
+  const at = re => lineOf(text, Math.max(0, text.search(re)));
+  // (URL de IA guardada como configuração não conta: só a chamada de fato)
+  if (isClient(rel) && CODE.test(rel) && LLM_FETCH.test(stripComments(text)))
+    add('ALTO', 'R', 'llm-client-call', rel, at(LLM_FETCH), 'Navegador chama a API de IA direto (a chave tem que ir junto)', 'Chamar a IA por edge function/API do servidor, com login e limite por usuário');
+  // ponto de entrada (rota de API ou edge function) que chama IA, por si ou por um módulo que importa;
+  // o limite pode estar no próprio arquivo ou nesse módulo (um nível)
+  if (ENTRY.test(rel) && !TEST_FILE.test(rel)) {
+    const near = [text, ...imports(rel, text).map(read)];
+    if (near.some(t => LLM_CALL.test(t)) && !near.some(t => AI_LIMIT.test(t)))
+      add('MÉDIO', 'A', 'ai-no-limit', rel, LLM_CALL.test(text) ? at(LLM_CALL) : 1, 'Rota que chama IA sem limite de uso por usuário ou cota (custo sem teto: OWASP LLM10)', 'Limite por usuário/IP, cota diária ou mensal, max_tokens fixo no servidor e alerta de gasto no provedor');
+  }
+
+  // CI/CD: GitHub Actions
+  if (/(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/.test(rel)) {
+    const prt = /^\s*pull_request_target\s*:|on:\s*\[?[^\n]*\bpull_request_target\b/m.test(text);
+    if (prt && /github\.event\.pull_request\.head\.(?:sha|ref)|github\.head_ref/.test(text)) add('CRÍTICO', 'H', 'gha-pwn-request', rel, at(/pull_request_target/), 'pull_request_target fazendo checkout do código do PR: qualquer fork roda código com os segredos do repositório', 'Trocar por pull_request, ou não fazer checkout do head do PR nesse evento');
+    else if (prt) add('MÉDIO', 'H', 'gha-pull-request-target', rel, at(/pull_request_target/), 'pull_request_target roda com segredos e token de escrita para PR de fork', 'Usar pull_request, salvo necessidade real; nunca executar código do PR');
+    const inj = /\$\{\{\s*github\.(?:event\.(?:issue|pull_request|comment|review|review_comment|discussion|head_commit|commits|pages)\b[^}]*|head_ref)\s*\}\}/;
+    text.split('\n').forEach((ln, i) => { if (inj.test(ln) && !/^\s*if\s*:/.test(ln)) add('ALTO', 'E', 'gha-script-injection', rel, i + 1, 'Texto do PR/issue (título, corpo, branch) interpolado no script: injeção de comando no CI', 'Passar por env: (VAR: ${{ ... }}) e usar "$VAR" entre aspas'); });
+    if (/echo[^\n]*\$\{\{\s*secrets\./.test(text)) add('MÉDIO', 'H', 'gha-echo-secret', rel, at(/echo[^\n]*\$\{\{\s*secrets\./), 'Segredo impresso no log do CI', 'Não imprimir segredo; usar ::add-mask:: quando inevitável');
+    if (!/^\s*permissions\s*:/m.test(text)) add('BAIXO', 'R', 'gha-no-permissions', rel, 1, 'Workflow sem permissions: o token pode ter escrita no repositório', 'permissions: contents: read no topo; liberar só o necessário por job');
+    const uses = /^\s*-?\s*uses\s*:\s*(?!actions\/|github\/|\.\/|docker:)([\w.-]+\/[\w./-]+)@(?![0-9a-f]{40}\b)\S+/m.exec(text);
+    if (uses) add('BAIXO', 'H', 'gha-unpinned-action', rel, lineOf(text, uses.index), `Action de terceiro presa a tag, não a commit (${uses[1]})`, 'Fixar pelo SHA do commit (a tag pode ser movida para código malicioso)');
+  }
+
+  // contêiner
+  if (/(^|\/)Dockerfile[\w.-]*$|\.dockerfile$/i.test(rel)) {
+    if (!/^\s*USER\s+(?!root\b|0\b)\S+/im.test(text)) add('MÉDIO', 'R', 'docker-root', rel, 1, 'Contêiner roda como root', 'Criar usuário sem privilégio e usar USER no fim do Dockerfile');
+    const sec = /^\s*(?:ENV|ARG)\s+\w*(?:SECRET|PASSWORD|PASSWD|TOKEN|API_?KEY|PRIVATE)\w*\s*[= ]\s*\S+/im.exec(text);
+    if (sec) add('ALTO', 'H', 'docker-secret', rel, lineOf(text, sec.index), 'Segredo em ENV/ARG fica gravado nas camadas da imagem', 'Passar em tempo de execução (variável do serviço) ou RUN --mount=type=secret');
+    const stages = new Set([...text.matchAll(/\bAS\s+([\w.-]+)\s*$/gim)].map(m => m[1].toLowerCase()));
+    const loose = [...text.matchAll(/^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)/gim)].map(m => m[1])
+      .find(i => i !== 'scratch' && !stages.has(i.toLowerCase()) && !i.includes('@sha256') && (!/:[^/]+$/.test(i) || /:latest$/.test(i)));
+    if (loose) add('BAIXO', 'H', 'docker-unpinned-base', rel, 1, 'Imagem base sem versão fixa (latest)', 'Fixar a tag da versão (ou o digest @sha256)');
+    if (/^\s*(?:COPY|ADD)\s+\.\s/m.test(text) && !/^\s*\.env/m.test(read(path.posix.join(path.posix.dirname(rel), '.dockerignore')) || read('.dockerignore')))
+      add('MÉDIO', 'H', 'docker-copies-env', rel, at(/^\s*(?:COPY|ADD)\s+\.\s/m), 'COPY . sem .dockerignore com .env: o .env vai para dentro da imagem', 'Criar .dockerignore com .env, .env.*, .git e node_modules');
+  }
+  if (/(^|\/)(?:docker-)?compose[\w.-]*\.ya?ml$/.test(rel)) {
+    const port = /^\s*-\s*["']?(?!127\.0\.0\.1:|localhost:)(?:0\.0\.0\.0:)?(5432|3306|6379|27017|9200|5984|11211)(?::\d+)?["']?\s*$/m.exec(text);
+    if (port) add('MÉDIO', 'R', 'compose-db-exposed', rel, lineOf(text, port.index), `Porta do banco (${port[1]}) aberta para a rede`, 'Remover o ports: do banco ou prender em 127.0.0.1:porta');
+  }
+
+  // mobile
+  if (/AndroidManifest\.xml$/.test(rel)) {
+    if (/android:debuggable\s*=\s*"true"/.test(text)) add('ALTO', 'A', 'android-debuggable', rel, at(/android:debuggable/), 'App Android com debuggable ligado', 'Remover; o build de release já desliga');
+    if (/android:usesCleartextTraffic\s*=\s*"true"/.test(text)) add('MÉDIO', 'C', 'android-cleartext', rel, at(/usesCleartextTraffic/), 'App Android aceita HTTP sem criptografia', 'Desligar e usar só HTTPS (network_security_config para exceção de dev)');
+  }
+  if (/Info\.plist$/.test(rel) && /NSAllowsArbitraryLoads<\/key>\s*<true\s*\/>/.test(text)) add('MÉDIO', 'C', 'ios-arbitrary-loads', rel, at(/NSAllowsArbitraryLoads/), 'App iOS aceita HTTP sem criptografia (ATS desligado)', 'Remover NSAllowsArbitraryLoads; exceção só por domínio');
 }
 
 // ---------- SQL / Supabase ----------
 // Migrations são lidas em ordem e só o ESTADO FINAL conta: política removida depois,
 // tabela apagada e função recriada com search_path não são achados.
 const norm = n => n.replace(/"/g, '').toLowerCase().replace(/^public\./, '');
-const created = new Map(), rls = new Set(), policies = new Map(), funcs = new Map();
+const created = new Map(), rls = new Set(), policies = new Map(), funcs = new Map(), privCols = new Map(), colGuard = new Set();
+// "role" só é privilégio em tabela de usuário/membro (em mensagem de chat, role = user/assistant)
+const USER_TABLE = /user|profile|perfil|usuario|member|membro|account|conta|staff|team|equipe|admin/i;
+const PRIV_COL = /^(?:role|roles|user_role|is_admin|is_super_?admin|plan|plano|tier|credits?|creditos|balance|saldo|subscription_status|is_premium|is_verified|approved|aprovado)$/i;
 sql.sort(([a], [b]) => a.localeCompare(b));
 for (const [rel, raw] of sql) {
   const text = raw.replace(/--[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, '')); // comentário não é código
@@ -234,11 +267,27 @@ for (const [rel, raw] of sql) {
     if (m[1]) { const n = norm(m[1]); if (!n.includes('.') && !created.has(n)) created.set(n, [rel, line]); }
     else if (m[2]) rls.add(norm(m[2]));
     else if (m[3]) { const t = norm(m[3]); created.delete(t); for (const k of [...policies.keys()]) if (k.endsWith(`@${t}`)) policies.delete(k); }
-    else if (m[4]) policies.set(`${norm(m[4])}@${norm(m[5])}`, { rel, line, open: /using\s*\(\s*true\s*\)/i.test(m[6]), table: norm(m[5]) });
+    else if (m[4]) policies.set(`${norm(m[4])}@${norm(m[5])}`, { rel, line, open: /using\s*\(\s*true\s*\)/i.test(m[6]), table: norm(m[5]), body: m[6],
+      // sem FOR a política vale para ALL; política de admin ou do service_role não conta como "o próprio usuário edita"
+      upd: !/\bfor\s+(?:select|insert|delete)\b/i.test(m[6]) && !/\bto\s+service_role\b|admin|has_role/i.test(m[6]) });
     else if (m[7]) policies.delete(`${norm(m[7])}@${norm(m[8])}`);
     else if (m[9]) funcs.set(norm(m[9]), { rel, line, definer: /security\s+definer/i.test(m[10]), path: /search_path/i.test(m[10]) });
     else if (m[12] && funcs.has(norm(m[12]))) funcs.get(norm(m[12])).path = true;
   }
+  // colunas de privilégio (role, plano, créditos) e o que as protege de UPDATE pelo próprio usuário
+  const addCol = (t, c) => { t = norm(t); if (!t.includes('.') && PRIV_COL.test(c) && (!/^(?:role|roles)$/i.test(c) || USER_TABLE.test(t))) (privCols.get(t) || privCols.set(t, new Set()).get(t)).add(c.toLowerCase()); };
+  for (const m of text.matchAll(/create\s+table\s+(?:if\s+not\s+exists\s+)?([\w."]+)\s*\(([\s\S]*?)\)\s*;/gi))
+    for (const c of m[2].matchAll(/(?:^\(?|,)\s*"?([a-z_]\w*)"?\s+[a-z]/gim)) addCol(m[1], c[1]);
+  for (const m of text.matchAll(/alter\s+table\s+(?:only\s+)?(?:if\s+exists\s+)?([\w."]+)\s+add\s+column\s+(?:if\s+not\s+exists\s+)?"?(\w+)/gi)) addCol(m[1], m[2]);
+  for (const m of text.matchAll(/revoke\s+(?:update|all)\b[^;]*?\bon\s+(?:table\s+)?([\w."]+)|grant\s+update\s*\([^)]*\)\s*on\s+(?:table\s+)?([\w."]+)|create\s+(?:or\s+replace\s+)?trigger\s+\S+\s+before\s+[^;]*?\bupdate\b[^;]*?\bon\s+([\w."]+)/gi))
+    colGuard.add(norm(m[1] || m[2] || m[3]));
+}
+const reported = new Set();
+for (const p of policies.values()) {
+  const cols = [...(privCols.get(p.table) || [])].filter(c => !new RegExp(`\\b${c}\\b`, 'i').test(p.body));
+  if (!p.upd || !cols.length || colGuard.has(p.table) || reported.has(p.table)) continue;
+  reported.add(p.table);
+  add('MÉDIO', 'R', 'privileged-column-update', p.rel, p.line, `Política de UPDATE em ${p.table} deixa o usuário mudar a própria coluna ${cols.join(', ')}`, `REVOKE UPDATE ON ${p.table} FROM authenticated; GRANT UPDATE (colunas editáveis) ON ${p.table} TO authenticated; ou trigger BEFORE UPDATE que bloqueia a troca`);
 }
 for (const p of policies.values()) if (p.open)
   add('MÉDIO', 'R', 'policy-using-true', p.rel, p.line, `Política aberta (using true) na tabela ${p.table}, ainda ativa no fim das migrations`, 'Confirmar que a tabela é pública (ex.: texto de lei); senão, filtrar por auth.uid() / membro da organização');
@@ -265,6 +314,23 @@ try {
 for (const rel of [...files, ...envFiles])
   if (/^(public|static|dist|build|www)\//.test(rel) && /(\.(sql|bak|dump|pem|key|zip|old)$|\/\.env|\/\.git\/)/i.test(rel))
     add('ALTO', 'H', 'exposed-file', rel, 1, 'Arquivo sensível em pasta pública', 'Remover da pasta pública e do deploy');
+// ---------- cadeia de dependências ----------
+let pj = {}; try { pj = JSON.parse(pkg || '{}'); } catch { /* package.json inválido */ }
+const deps = { ...pj.dependencies, ...pj.devDependencies, ...pj.optionalDependencies };
+const pkgLine = k => lineOf(pkg, Math.max(0, pkg.indexOf(`"${k}"`)));
+for (const [n, v] of Object.entries(deps)) {
+  if (typeof v !== 'string') continue;
+  if (/^(?:git\+|git:|github:|gitlab:|bitbucket:|https?:)|^[\w-]+\/[\w.-]+(?:#.*)?$/.test(v.trim()))
+    add('MÉDIO', 'H', 'dep-remote', 'package.json', pkgLine(n), `Pacote ${n} baixado de git/URL, fora do registro`, 'Usar a versão publicada no registro, ou fixar pelo SHA do commit');
+  else if (/^(?:\*|latest|x)$/i.test(v.trim()))
+    add('BAIXO', 'H', 'dep-unpinned', 'package.json', pkgLine(n), `Pacote ${n} sem versão (${v})`, 'Fixar a faixa de versão e commitar o lockfile');
+}
+if (Object.keys(deps).length && !['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb'].some(f => fs.existsSync(path.join(ROOT, f))))
+  add('BAIXO', 'H', 'no-lockfile', 'package.json', 1, 'Sem lockfile: cada instalação pode puxar uma versão nova, inclusive uma comprometida', 'Commitar o lockfile; instalar com npm ci / bun install --frozen-lockfile');
+for (const k of ['preinstall', 'install', 'postinstall', 'prepare'])
+  if (/\b(?:curl|wget|Invoke-WebRequest|iwr)\b|https?:\/\//.test(pj.scripts?.[k] || ''))
+    add('ALTO', 'H', 'install-script-download', 'package.json', pkgLine(k), `Script ${k} baixa algo da internet na instalação`, 'Remover; a instalação não deve buscar código fora do lockfile');
+
 const gi = read('.gitignore');
 const ignoresEnv = /^\s*\.env\*?\s*$|^\s*\.env\.\*|^\s*\*\.env/m.test(gi) || /^\s*\.env\s*$/m.test(gi);
 if (!ignoresEnv && (envFiles.length || files.some(f => /package\.json$|requirements\.txt$|pyproject\.toml$/.test(f))))

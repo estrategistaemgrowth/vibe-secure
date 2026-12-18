@@ -25,7 +25,13 @@ Cada item mostra **o que verificar** e **como corrigir**. Os 25 pedidos mais com
 - [ ] (V) **Restringir CORS** à lista de domínios do app. `*` junto com credenciais é proibido. [auto]
 - [ ] Bucket de storage público só para arquivo realmente público. [auto]
 - [ ] Chaves de terceiros com escopo mínimo (Stripe restricted key, token Meta com permissão mínima, chave Google restrita por domínio/API).
-- [ ] App com IA (agente ou ferramenta): o modelo só chama ferramentas com a permissão do usuário logado; ação destrutiva pede confirmação humana (OWASP LLM: Excessive Agency).
+- [ ] App com IA (agente ou ferramenta): o modelo só chama ferramentas com a permissão do usuário logado; ação destrutiva pede confirmação humana (OWASP LLM: Excessive Agency). Detalhes em `apps-com-ia.md`.
+- [ ] Usuário A não lê nem altera dado do B (IDOR): dono conferido no servidor ou na RLS a cada id. [probe: `--jwt` com usuário novo] Detalhes em `logica-negocio.md`.
+- [ ] Coluna de privilégio (`role`, `plan`, `credits`, `is_admin`) fora do alcance do UPDATE do próprio usuário. [auto: `privileged-column-update`]
+- [ ] Tabela sem login devolve zero linhas, salvo as públicas de propósito. [probe: `live-anon-read`]
+- [ ] Busca vetorial (RAG) filtra organização/usuário dentro da consulta. Ferramenta de agente roda com o token do usuário, nunca com service_role.
+- [ ] CI com permissão mínima: `permissions: contents: read`, sem `pull_request_target` com checkout do PR, action fixada por SHA. [auto: `gha-*`]
+- [ ] Contêiner sem root e banco sem porta aberta para a rede. [auto: `docker-root`, `compose-db-exposed`]
 
 ## E: Entrada hostil
 
@@ -38,7 +44,12 @@ Cada item mostra **o que verificar** e **como corrigir**. Os 25 pedidos mais com
 - [ ] Sem `eval`, `new Function`, `exec` com string montada, `shell=True`, `pickle.loads`, `yaml.load` sem SafeLoader. [auto]
 - [ ] Redirecionamento só para lista de destinos permitidos (open redirect).
 - [ ] Busca de URL informada pelo usuário (SSRF): bloquear IP interno e `169.254.169.254`.
-- [ ] App com IA: texto do usuário, de documento ou de site é **entrada hostil para o modelo** (prompt injection). Saída do modelo nunca vira HTML, SQL ou comando sem tratamento (OWASP LLM: Improper Output Handling).
+- [ ] App com IA: texto do usuário, de documento ou de site é **entrada hostil para o modelo** (prompt injection). Saída do modelo nunca vira HTML, SQL ou comando sem tratamento (OWASP LLM: Improper Output Handling). [auto: `llm-output-html`]
+- [ ] Gravar só os campos permitidos, nunca o corpo da requisição inteiro (atribuição em massa). [auto: `mass-assignment`]
+- [ ] Cupom, saldo, estoque e uso único sem condição de corrida: conferir e gravar numa operação só, restrição `unique` no banco, chave de idempotência no webhook.
+- [ ] Filtro de banco nunca vem inteiro do cliente (`{"$ne": null}`). [auto: `nosql-injection`]
+- [ ] Caminho de arquivo nunca montado com entrada do usuário. [auto: `path-traversal`]
+- [ ] Texto de PR/issue nunca interpolado em `run:` do GitHub Actions. [auto: `gha-script-injection`]
 
 ## C: Cripto ágil (detalhes em `cripto.md`)
 
@@ -46,6 +57,9 @@ Cada item mostra **o que verificar** e **como corrigir**. Os 25 pedidos mais com
 - [ ] (V) **Configurar autenticação de verdade.** Usar provedor (Supabase Auth, Clerk, Auth.js, Firebase Auth), não login caseiro. Sessão expira; MFA para admin.
 - [ ] (V) **Forçar HTTPS.** Redirecionar HTTP→HTTPS e mandar `Strict-Transport-Security` (HSTS).
 - [ ] (V) **Fazer o link de redefinição de senha expirar.** Uso único, curto, invalidado ao trocar a senha.
+- [ ] Login, cadastro e reset respondem igual para conta que existe e que não existe. [auto: `user-enumeration`]
+- [ ] Cadastro aberto exige confirmar o e-mail. [probe: `live-signup-no-confirm`]
+- [ ] App mobile: token no Keychain/Keystore (expo-secure-store), nunca no AsyncStorage; HTTP sem TLS desligado. [auto: `mobile-token-storage`, `android-cleartext`, `ios-arbitrary-loads`]
 - [ ] (V) **Proteger os cookies de sessão** com `HttpOnly`, `Secure` e `SameSite`. [auto]
 - [ ] Token, OTP e id público gerados com aleatoriedade criptográfica. [auto: Math.random]
 - [ ] JWT verificado com algoritmo fixo, nunca `none`. [auto]
@@ -59,19 +73,23 @@ Cada item mostra **o que verificar** e **como corrigir**. Os 25 pedidos mais com
 - [ ] (V) **Varrer o histórico do git atrás de segredo vazado.** Apagar o arquivo hoje não limpa os commits antigos. [auto]
 - [ ] (V) **Revogar e trocar as chaves comprometidas.** Toda chave que esteve no git ou no front é considerada vazada: revogar no provedor primeiro e trocar depois. Limpar o histórico sem revogar não adianta.
 - [ ] (V) **Procurar arquivos expostos:** `.env`, `.git/`, dump `.sql`, backup `.bak`/`.zip`, chave `.pem` em pasta pública ou no build. [auto]
-- [ ] Segredo nunca impresso em log, erro ou resposta de API.
+- [ ] Segredo nunca impresso em log, erro ou resposta de API, nem no log do CI. [auto: `gha-echo-secret`]
+- [ ] Nenhum segredo no JavaScript que o site entrega. [probe: `live-bundle-*`]
+- [ ] Segredo fora da imagem Docker (`ENV`/`ARG`) e `.env` no `.dockerignore`. [auto: `docker-secret`, `docker-copies-env`]
+- [ ] Dependências: lockfile commitado, nada vindo de git/URL solta, nenhum script de instalação baixando da internet; conferir quem roda postinstall (`npm query ":attr(scripts, [postinstall])"`). [auto: `no-lockfile`, `dep-remote`, `install-script-download`]
 
 ## A: Alarme e prova
 
 - [ ] (V) **Adicionar cabeçalhos de segurança:** `Content-Security-Policy`, `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, e `frame-ancestors` (ou `X-Frame-Options`). Configurar no `vercel.json`, `_headers` (Cloudflare/Netlify), helmet ou middleware. [auto: nenhum configurado]
-- [ ] (V) **Colocar limite de requisições** em login, cadastro, redefinição de senha, envio de e-mail/SMS, IA e qualquer endpoint que custe dinheiro. [auto: nenhum encontrado]
+- [ ] (V) **Colocar limite de requisições** em login, cadastro, redefinição de senha, envio de e-mail/SMS, IA e qualquer endpoint que custe dinheiro. [auto: nenhum encontrado; `ai-no-limit` por rota de IA] [probe: `--rate` mede o bloqueio de verdade]
 - [ ] (V) **Registrar e monitorar atividade suspeita:** login falho, troca de papel, exportação em massa, erro 401/403 em série. Com alerta, não só log.
 - [ ] (V) **Desligar o modo debug em produção.** Sem stack trace para o usuário. [auto]
 - [ ] (V) **Atualizar as dependências vulneráveis** (`npm audit`, `osv-scanner`, `pip-audit`). [ferramenta]
 - [ ] (V) **Rodar uma revisão de segurança completa:** este checklist inteiro + scanner + ferramentas externas + leitura do código das rotas sensíveis.
 - [ ] (V) **Testar as proteções** com um teste por barreira crítica: usuário A tentando ler dado do B, requisição sem token, preço adulterado, upload `.html`, 100 logins seguidos.
 - [ ] (V) **Entregar o relatório** com o que foi achado e o que foi corrigido (modelo em `relatorio.md`).
-- [ ] Backup testado (restaurado ao menos uma vez) e plano de resposta a incidente de uma página: quem revoga o quê.
+- [ ] Backup testado (restaurado ao menos uma vez) e plano de resposta a incidente de uma página: quem revoga o quê (`incidente-e-lgpd.md`).
+- [ ] LGPD técnica: mapa de dado pessoal, retenção, exportar e apagar os dados de uma pessoa (inclusive embeddings e terceiros), registro de acesso (`incidente-e-lgpd.md`).
 
 ## Por plataforma (onde app de IA costuma errar)
 
@@ -85,4 +103,7 @@ Cada item mostra **o que verificar** e **como corrigir**. Os 25 pedidos mais com
 | **Python (FastAPI/Flask/Django)** | `DEBUG=True`; `verify=False`; `shell=True`; `pickle`; SQL com f-string; `SECRET_KEY` fixa no código |
 | **Electron / desktop** | `nodeIntegration: false`, `contextIsolation: true`, `sandbox: true`; sem `shell.openExternal` com URL do usuário; atualização assinada |
 | **Extensão Chrome** | permissões mínimas no manifest; nada de `<all_urls>` sem necessidade; sem `eval`; mensagens entre scripts validadas |
+| **App com IA (chat, agente, RAG)** | chave e chamada da IA só no servidor; limite e cota por usuário; ferramentas do agente com o token do usuário; filtro de organização na busca vetorial; resposta renderizada sem HTML cru (`apps-com-ia.md`) |
+| **Mobile (React Native / Expo / Flutter)** | `EXPO_PUBLIC_` com segredo; token no AsyncStorage; `android:debuggable` e `usesCleartextTraffic`; `NSAllowsArbitraryLoads`; a API do app tem que se proteger sozinha, porque o app instalado pode ser modificado |
+| **CI/CD (GitHub Actions) e Docker** | `pull_request_target`; `${{ github.event.* }}` em `run:`; `permissions:` mínimo; actions por SHA; contêiner sem root; segredo fora da imagem; banco sem porta aberta |
 | **Bot / automação (n8n, WhatsApp)** | webhook com segredo ou assinatura; token fora do workflow exportado; limite de envio |

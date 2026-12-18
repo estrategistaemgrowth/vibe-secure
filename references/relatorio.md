@@ -17,6 +17,9 @@ Data: <AAAA-MM-DD> · Commit auditado: <hash curto> · Stack: <ex.: Vite + React
 | Médios | 6 | 2 |
 | Pode lançar? | não | sim, com 1 pendência datada |
 
+## Teste ativo (app publicado)
+<saída resumida do brecha-probe antes e depois: cabeçalhos, arquivos expostos, tabelas legíveis sem login, limite medido>
+
 ## Mapa de barreiras
 <tabela do metodo-brecha.md, um ativo por linha, com o veredito depois das correções>
 
@@ -38,6 +41,7 @@ Data: <AAAA-MM-DD> · Commit auditado: <hash curto> · Stack: <ex.: Vite + React
 
 ## Como reproduzir esta auditoria
 node ~/.claude/skills/vibe-secure/scripts/brecha-scan.mjs <pasta>
+node ~/.claude/skills/vibe-secure/scripts/brecha-probe.mjs <url> --meu-app --projeto <pasta>
 <ferramentas externas que rodaram, com a versão>
 ```
 

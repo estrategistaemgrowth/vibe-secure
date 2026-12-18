@@ -18,6 +18,12 @@ Pesquisadas no GitHub em dez/2026: estrelas e último push conferidos via API. T
 | A | ZAP baseline | zaproxy/zaproxy (~16 mil) | `docker run -t ghcr.io/zaproxy/zaproxy:stable zap-baseline.py -t <url>` | teste dinâmico passivo: **só no app do próprio usuário** |
 | A | Nuclei | projectdiscovery/nuclei (~34 mil) | `nuclei -u <url> -severity medium,high,critical` | teste dinâmico com templates: **só no app do próprio usuário, com autorização** |
 | A | OpenSSF Scorecard | ossf/scorecard (~6 mil) | `scorecard --repo=github.com/<dono>/<repo>` | higiene do repositório e da cadeia de suprimentos |
+| H, R | zizmor | zizmorcore/zizmor (~7 mil) | `zizmor .github/workflows` | GitHub Actions: injeção, `pull_request_target`, permissões, action sem SHA |
+| R | Hadolint | hadolint/hadolint (~12 mil) | `hadolint Dockerfile` | Dockerfile: root, versão solta, boas práticas |
+| H | npm query | (embutido no npm 8.16+) | `npm query ":attr(scripts, [postinstall])"` | quais dependências rodam script na instalação |
+| E | promptfoo | promptfoo/promptfoo (~28 mil) | `npx promptfoo redteam setup` | red team de app com IA (prompt injection, vazamento, jailbreak): **só no app do próprio usuário** |
+| E | garak | NVIDIA/garak (~10 mil) | `python -m garak --target_type rest ...` | varredura de vulnerabilidades de LLM: **só no endpoint do próprio usuário** |
+| A | brecha-probe (desta skill) | `scripts/brecha-probe.mjs` | `node brecha-probe.mjs <url> --meu-app` | teste ativo sem dependência: cabeçalhos, arquivos expostos, segredos no JS, tabelas do Supabase legíveis, limite medido |
 | B | Presidio | data-privacy-stack/presidio (~12 mil) | biblioteca Python | encontrar dado pessoal em logs e exports |
 
 Bibliotecas de correção mais usadas: **DOMPurify** (cure53, ~18 mil) contra XSS; **helmet** (~11 mil) para cabeçalhos no Express; **libsodium** (~14 mil) e **noble-*** para cripto; **zod** para validação.
@@ -31,6 +37,6 @@ Referências normativas:
 
 ## Regras de uso
 
-- **Teste dinâmico (ZAP, Nuclei) só contra URL do próprio usuário** (localhost, preview, produção dele) e com pedido explícito. Nunca contra terceiros.
+- **Teste dinâmico (ZAP, Nuclei, promptfoo, garak, brecha-probe) só contra URL do próprio usuário** (localhost, preview, produção dele) e com pedido explícito. Nunca contra terceiros.
 - **TruffleHog com `--results=verified`** chama a API de cada provedor com a chave encontrada. Rode só no repositório do próprio usuário.
 - **Saída sempre mascarada.** Gitleaks com `--redact`. Nenhum valor de segredo entra no relatório, no chat ou em commit.

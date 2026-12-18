@@ -37,7 +37,7 @@ Data: <AAAA-MM-DD> · Commit auditado: <hash curto> · Stack: <ex.: Vite + React
 <tabela do cripto.md>
 
 ## Como reproduzir esta auditoria
-node ~/.claude/skills/seguranca-brecha/scripts/brecha-scan.mjs <pasta>
+node ~/.claude/skills/vibe-secure/scripts/brecha-scan.mjs <pasta>
 <ferramentas externas que rodaram, com a versão>
 ```
 

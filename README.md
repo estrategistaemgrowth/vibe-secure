@@ -1,4 +1,4 @@
-# seguranca-brecha
+# vibe-secure
 
 Skill para Claude Code que **audita, corrige e entrega relatório de segurança** de qualquer projeto feito com IA: app, site, SaaS, landing page, API, programa desktop, extensão de navegador, bot ou automação. Feita para quem constrói com Lovable, Bolt, Cursor, v0, Replit ou o próprio Claude Code e precisa colocar isso em produção sem virar manchete.
 
@@ -69,13 +69,13 @@ Se Gitleaks, TruffleHog, Semgrep, OSV-Scanner ou Trivy estiverem instalados, a s
 ## Instalação
 
 ```bash
-git clone https://github.com/estrategistaemgrowth/skill-seguranca-brecha ~/.claude/skills/seguranca-brecha
+git clone https://github.com/estrategistaemgrowth/vibe-secure ~/.claude/skills/vibe-secure
 ```
 
 No Windows (PowerShell):
 
 ```powershell
-git clone https://github.com/estrategistaemgrowth/skill-seguranca-brecha "$env:USERPROFILE\.claude\skills\seguranca-brecha"
+git clone https://github.com/estrategistaemgrowth/vibe-secure "$env:USERPROFILE\.claude\skills\vibe-secure"
 ```
 
 Depois, no Claude Code, dentro do projeto: **"audita a segurança desse projeto"**, **"blinda esse app antes de lançar"** ou **"vazou uma chave, o que eu faço?"**.

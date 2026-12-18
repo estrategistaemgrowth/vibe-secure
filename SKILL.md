@@ -1,5 +1,5 @@
 ---
-name: seguranca-brecha
+name: vibe-secure
 description: Audita, corrige e entrega relatório de segurança de qualquer projeto feito com IA (app, site, SaaS, landing, API, programa desktop, extensão, bot, automação) pelo Método BRECHA, que presume que cada camada vai falhar, inclusive a criptografia. Use quando o usuário pedir auditoria ou revisão de segurança, "blindar", "proteger", "deixar seguro", "checar vulnerabilidade", "antes de lançar", "pentest", "vazou chave", "hacker", "segurança do app/site/SaaS", "LGPD técnica", "criptografia", "pós-quântico", ou depois de construir qualquer coisa com Lovable, Bolt, Cursor, v0, Replit ou Claude Code que vá para produção.
 ---
 
@@ -28,7 +28,7 @@ Antes de começar, leia `references/metodo-brecha.md`. Ele traz as 2 regras (dua
 ## Passo 2: Varrer
 
 ```bash
-node ~/.claude/skills/seguranca-brecha/scripts/brecha-scan.mjs <pasta-do-projeto>
+node ~/.claude/skills/vibe-secure/scripts/brecha-scan.mjs <pasta-do-projeto>
 # --json para processar; --no-history para pular o histórico do git
 ```
 
